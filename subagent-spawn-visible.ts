@@ -16,7 +16,7 @@ import { createVisibleTaskDir, injectParentSession, makeFallbackOnceSessionPath 
 import { checkSessionJsonlTermination } from "./subagent-jsonl-signal";
 import { detectTerminal, getBackend } from "./term-backend";
 import type { TermBackend } from "./term-backend";
-import { createSafeCleanup } from "./visible-cleanup";
+import { createSafeCleanup, runCleanup } from "./visible-cleanup";
 import { DEFAULT_SUBAGENT_TIMEOUT_MS } from "./timeout-config";
 
 /** 活跃超时：无新输出视为停滞的阈值（与 subagent-spawn-once 的 STALL_MS 语义对齐） */
@@ -119,7 +119,7 @@ export function spawnVisible(
 				});
 				clearInterval(pollInterval);
 				clearTimeout(wallTimer);
-				void safeCleanup(true);
+				runCleanup(safeCleanup(true), "stalled 活跃超时");
 			}
 		}, 2000);
 
@@ -134,7 +134,7 @@ export function spawnVisible(
 				timedOut: true,
 			});
 			clearInterval(pollInterval);
-			void safeCleanup(true);
+			runCleanup(safeCleanup(true), "wallTimer 墙钟超时");
 		}, TIMEOUT_MS);
 
 		// ─── 正常结束：收集剩余输出 ────────────
@@ -170,7 +170,7 @@ export function spawnVisible(
 
 			// 有序清理临时目录（等 pane 内进程死透后删除；pane 由自动退出机制自行结束，
 			// 死透等待期间用户仍可看到最终输出）
-			void safeCleanup(false);
+			runCleanup(safeCleanup(false), "finish 正常结束（含 pane 消失）");
 		}
 
 		// ─── AbortSignal ──────────────────────
@@ -185,7 +185,7 @@ export function spawnVisible(
 					});
 					clearInterval(pollInterval);
 					clearTimeout(wallTimer);
-					void safeCleanup(true);
+					runCleanup(safeCleanup(true), "abort 中止信号");
 				}
 			};
 			if (signal.aborted) onAbort();

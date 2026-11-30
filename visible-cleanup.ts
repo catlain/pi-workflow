@@ -15,7 +15,7 @@ export interface SafeCleanupOptions {
 	taskDir: string;
 	paneId: string;
 	backend: TermBackend;
-	/** 死透确认/树杀兜底完成后、目录删除前的前置回调（如 parentSession 注入，subagent-session-retention D3）；降级链（身份文件缺失，无死透确认动作）不触发此回调 */
+	/** 死透确认/树杀兜底完成后、目录删除前的前置回调（如 parentSession 注入，subagent-session-retention D3）；降级链（身份文件缺失，无死透确认动作）不触发此回调；回调异常向调用点传播、不被吞没（D3：抛错后 rmSync 不执行，残留即失败信号） */
 	beforeRemove?: () => void | Promise<void>;
 }
 
@@ -57,10 +57,21 @@ export function createSafeCleanup(options: SafeCleanupOptions): (kill: boolean) 
 			try { killTree(pid); } catch { /* ignore */ }
 		}
 		// 前置回调：进程死透确认/树杀兜底已完成、目录尚未删除的窗口执行（D3 注入时点）。
-		// 回调异常不中断清理（rmTaskDir 必须执行，残留由 24h 超龄清扫兜底）
+		// 回调异常向调用点传播、不被吞没（抛错后 rmSync 不执行，任务目录残留即注入失败的可观测信号，
+		// 由 24h 超龄清扫兜底；四个 fire-and-forget 调用点以 runCleanup 显式 .catch 留痕，D3）
 		if (options.beforeRemove) {
-			try { await options.beforeRemove(); } catch { /* ignore */ }
+			await options.beforeRemove();
 		}
 		rmTaskDir();
 	};
+}
+
+/**
+ * fire-and-forget 清理链的显式留痕（subagent-session-retention D3）：safeCleanup 的
+ * beforeRemove 前置回调异常向调用点传播后，四个清理调用点均为后台 promise，
+ * 以显式 .catch 留痕避免 unhandledRejection 崩进程——错误留痕、注入没发生就是没发生；
+ * 这是 unhandledRejection 边界的显式化而非兜底（不改变异常语义，只补可观测性）。
+ */
+export function runCleanup(p: Promise<void>, context: string): void {
+	p.catch((err) => console.error(`[pi-workflow] visible 子代理清理链异常（${context}）：`, err));
 }

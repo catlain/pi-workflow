@@ -36,6 +36,7 @@ vi.mock("../visible-cleanup", () => ({
 		createSafeCleanupMock(opts);
 		return safeCleanupMock;
 	},
+	runCleanup: (p: Promise<void>) => p.catch(() => {}), // 9.2 新增导出：mock 对齐真实语义（透传+catch 防 unhandled 泄漏）
 }));
 
 const { backendMock, termDetect } = vi.hoisted(() => {

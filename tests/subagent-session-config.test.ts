@@ -1,10 +1,11 @@
 /**
- * 测试 subagent-session-config.ts — 子会话记录配置三层合并 + 父会话 id 提取
+ * 测试 subagent-session-config.ts — 子会话记录配置三层合并 + 父会话 id 读取
  *
- * 覆盖：默认值 / 全局覆盖 / 项目覆盖 / 两键独立省略 / 父会话 id 提取
- * （正斜杠、反斜杠、无尾段返回空）
+ * 覆盖：默认值 / 全局覆盖 / 项目覆盖 / 两键独立省略 / 父会话 id 读取
+ * （9.1 修订：父会话 id 改读父记录首行 header.id，不再从文件名尾段提取；
+ * 读取失败/无换行/无 id 字段一律抛出不兜底）
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { join } from "node:path";
 import { homedir } from "node:os";
 
@@ -25,12 +26,13 @@ vi.mock("@pi-atelier/shared-utils", () => ({
 
 import {
 	resolveSubagentSessionConfig,
-	extractParentSessionId,
+	readParentSessionId,
 	DEFAULT_SUBSESSION_ROOT,
 	DEFAULT_SESSION_RETENTION_DAYS,
 	SUBAGENT_SESSION_DEFAULTS,
 } from "../subagent-session-config";
 import { getEffectiveConfig } from "@pi-atelier/shared-utils";
+import { writeParentSessionFile, cleanupParentSessionFile, writeParentSessionFileRaw } from "./parent-session-fixture";
 
 describe("resolveSubagentSessionConfig — 三层合并", () => {
 	beforeEach(() => {
@@ -104,40 +106,67 @@ describe("resolveSubagentSessionConfig — 三层合并", () => {
 	});
 });
 
-describe("extractParentSessionId — 父会话 id 提取", () => {
-	it("正斜杠路径：取尾段 _<sid>.jsonl 的 sid", () => {
-		const p = "/home/x/.pi/agent/sessions/my-slug/2026-05-06T13-19-48-435Z_019dfd71-d2d3-74e9-828b-a6993e2a5f4a.jsonl";
-		expect(extractParentSessionId(p)).toBe("019dfd71-d2d3-74e9-828b-a6993e2a5f4a");
+describe("readParentSessionId — 父会话 id 读取（父记录首行 header.id）", () => {
+	const REAL_ID = "019dfd71-d2e8-71af-9cb4-e341f5f0fa98";
+	const OTHER_ID = "019dfd71-d2d3-74e9-828b-a6993e2a5f4a";
+	let parentPath: string | undefined;
+
+	// fixture 文件用完即删（mkdtemp 临时目录，测试互不干扰）
+	function writeFixture(id: string, fileName?: string, extraLines: string[] = []): string {
+		parentPath = writeParentSessionFile(id, fileName, extraLines);
+		return parentPath;
+	}
+
+	// eslint 不适用于测试文件的清理收尾：afterEach 统一删本组 fixture，避免残留
+	afterEach(() => {
+		if (parentPath) {
+			cleanupParentSessionFile(parentPath);
+			parentPath = undefined;
+		}
 	});
 
-	it("Windows 反斜杠路径：分隔符不参与 sid", () => {
-		const p = "C:\\Users\\x\\.pi\\agent\\sessions\\my-slug\\2026-05-06T13-19-48-435Z_019dfd71-d2d3-74e9-828b-a6993e2a5f4a.jsonl";
-		expect(extractParentSessionId(p)).toBe("019dfd71-d2d3-74e9-828b-a6993e2a5f4a");
+	it("首行 header.id 正常返回（pi 会话记录真实形态）", () => {
+		const p = writeFixture(REAL_ID);
+		expect(readParentSessionId(p)).toBe(REAL_ID);
 	});
 
-	it("混合分隔符路径（Windows 常见形态）", () => {
-		const p = "C:\\Users\\x/.pi/agent/sessions\\slug\\pfx_abcd1234.jsonl";
-		expect(extractParentSessionId(p)).toBe("abcd1234");
+	it("首行后有多行内容 → 仍取首行 id（不读全文）", () => {
+		const p = writeFixture(REAL_ID, undefined, [
+			JSON.stringify({ type: "message", role: "assistant", text: "body" }),
+			JSON.stringify({ type: "message", role: "user", text: "hi" }),
+		]);
+		expect(readParentSessionId(p)).toBe(REAL_ID);
 	});
 
-	it("无尾段（文件名无下划线）返回空串", () => {
-		expect(extractParentSessionId("/x/y/abcd.jsonl")).toBe("");
+	it("回归：文件名尾段 UUID ≠ 首行 id → 取首行 id（不从文件名提取）", () => {
+		const p = writeFixture(REAL_ID, `20261130-120000_${OTHER_ID}.jsonl`);
+		expect(readParentSessionId(p)).toBe(REAL_ID);
 	});
 
-	it("无 .jsonl 后缀返回空串", () => {
-		expect(extractParentSessionId("/x/y/prefix_abcd.txt")).toBe("");
+	it("回归：文件名无 UUID 尾段（parent.jsonl）→ 取首行 id", () => {
+		const p = writeFixture(REAL_ID, "parent.jsonl");
+		expect(readParentSessionId(p)).toBe(REAL_ID);
 	});
 
-	it("sid 段为空（prefix_.jsonl）返回空串", () => {
-		expect(extractParentSessionId("/x/y/prefix_.jsonl")).toBe("");
+	it("文件不存在 → 抛出（不兜底）", () => {
+		expect(() => readParentSessionId("/nonexistent-dir-no-way/parent-session.jsonl")).toThrow();
 	});
 
-	it("空输入返回空串，不抛", () => {
-		expect(extractParentSessionId("")).toBe("");
+	it("首行无换行（单行无结尾换行符）→ 抛出", () => {
+		const p = writeParentSessionFileRaw(JSON.stringify({ type: "session", id: REAL_ID }));
+		expect(() => readParentSessionId(p)).toThrow(/无换行/);
+		cleanupParentSessionFile(p);
 	});
 
-	it("前缀含连字符不影响提取（真实 sessions 文件名形态）", () => {
-		const p = "C:\\Users\\Administrator\\.pi\\agent\\sessions\\--C--Users-ADMINI~1-Temp-pi-2860--\\2026-05-06T13-19-48-456Z_019dfd71-d2e8-71af-9cb4-e341f5f0fa98.jsonl";
-		expect(extractParentSessionId(p)).toBe("019dfd71-d2e8-71af-9cb4-e341f5f0fa98");
+	it("首行非 JSON → 抛出（SyntaxError 自然上抛）", () => {
+		const p = writeParentSessionFileRaw("not-a-json-line\n");
+		expect(() => readParentSessionId(p)).toThrow();
+		cleanupParentSessionFile(p);
+	});
+
+	it("首行 JSON 无 id 字段 → 抛出（不返回 undefined）", () => {
+		const p = writeParentSessionFileRaw(JSON.stringify({ type: "session", cwd: "/x" }) + "\n");
+		expect(() => readParentSessionId(p)).toThrow(/无 id 字段/);
+		cleanupParentSessionFile(p);
 	});
 });

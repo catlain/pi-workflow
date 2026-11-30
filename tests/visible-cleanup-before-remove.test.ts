@@ -3,6 +3,8 @@
  *
  * 顺序契约：回调在死透确认 / 树杀兜底之后、rmSync 之前（kill=true 与 kill=false 两路径）；
  * 降级链（proc.pid 缺失，无死透确认动作）SHALL NOT 触发回调。
+ * 异常契约（9.2 修订）：回调异常向调用点传播、不被吞没——safeCleanup reject、rmSync 不执行；
+ * 调用点以 runCleanup 显式 .catch 留痕（本文件一并提供 runCleanup 留痕测试）。
  * proc-guard 全 mock，不触碰真实进程与文件。
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -22,7 +24,7 @@ vi.mock("../proc-guard", () => ({
 
 import * as fs from "node:fs";
 import { waitForPidExit, killTree, resolvePlatformPid } from "../proc-guard";
-import { createSafeCleanup } from "../visible-cleanup";
+import { createSafeCleanup, runCleanup } from "../visible-cleanup";
 import type { TermBackend } from "../term-backend";
 
 const fsMock = vi.mocked(fs);
@@ -158,14 +160,35 @@ describe("createSafeCleanup — beforeRemove 前置回调（D3 注入时机）",
 		vi.useRealTimers();
 	});
 
-	it("回调抛错不阻塞 rmSync（清理流程不被注入异常中断）", async () => {
+	it("回调抛错 → safeCleanup reject、rmSync 未执行（9.2：异常不被吞没，残留即失败信号）", async () => {
 		const calls = makeCalls();
 		const backend = makeBackend(calls);
 		fsMock.rmSync.mockImplementation(() => calls.push("rmSync"));
 		const beforeRemove = vi.fn(() => { calls.push("beforeRemove"); throw new Error("inject failed"); });
 
 		const safeCleanup = createSafeCleanup({ taskDir: "/tmp/pi-visible-x", paneId: "%42", backend, beforeRemove });
-		await expect(safeCleanup(false)).resolves.toBeUndefined();
-		expect(calls).toEqual(["beforeRemove", "rmSync"]);
+		await expect(safeCleanup(false)).rejects.toThrow("inject failed");
+		expect(calls).toEqual(["beforeRemove"]);
+		expect(fsMock.rmSync).not.toHaveBeenCalled();
+	});
+});
+
+describe("runCleanup — 清理链异常显式留痕（9.2：unhandledRejection 边界显式化）", () => {
+	it("promise reject → console.error 被调用且消息含上下文，无 unhandledRejection 崩溃", async () => {
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const boom = Promise.reject(new Error("cleanup boom"));
+		runCleanup(boom, "stalled 活跃超时");
+		await boom.catch(() => {}); // 等待 .catch 留痕链执行
+		expect(errSpy).toHaveBeenCalledTimes(1);
+		expect(String(errSpy.mock.calls[0][0])).toContain("stalled 活跃超时");
+		errSpy.mockRestore();
+	});
+
+	it("promise resolve → console.error 不被调用（正常清理零噪音）", async () => {
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		runCleanup(Promise.resolve(), "finish 正常结束");
+		await Promise.resolve();
+		expect(errSpy).not.toHaveBeenCalled();
+		errSpy.mockRestore();
 	});
 });

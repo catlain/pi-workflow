@@ -42,10 +42,12 @@ import { spawnOnce } from "../subagent-spawn-once";
 import { spawnVisible } from "../subagent-spawn-visible";
 import { sweepSubsessions } from "../subsession-sweep";
 import { runSubagent, setSessionFileResolver } from "../subagent";
+import { writeParentSessionFile, cleanupParentSessionFile } from "./parent-session-fixture";
 
 const asFn = (m: unknown) => m as ReturnType<typeof vi.fn>;
 const PARENT_ID = "abcdef12-3456-7890-abcd-ef0123456789";
-const PARENT_SESSION_PATH = `/home/u/.pi/agent/sessions/some-slug/20261130-120000_${PARENT_ID}.jsonl`;
+/** 每用例新建：真实临时文件，首行 header.id = PARENT_ID（9.1：父会话 id 从父记录首行读取） */
+let parentSessionPath: string;
 const DAY = 24 * 60 * 60 * 1000;
 
 describe("runSubagent 保留期清扫挂点（subsessions sweep，节 5.2/5.3）", () => {
@@ -64,10 +66,12 @@ describe("runSubagent 保留期清扫挂点（subsessions sweep，节 5.2/5.3）
 		errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		sweepRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pi-test-sweep-hook-"));
 		asFn(getEffectiveConfig).mockReturnValue({ config: { sessionRoot: sweepRoot }, sources: {} });
+		parentSessionPath = writeParentSessionFile(PARENT_ID);
 	});
 
 	afterEach(() => {
 		setSessionFileResolver(undefined);
+		cleanupParentSessionFile(parentSessionPath);
 		vi.restoreAllMocks();
 		fs.rmSync(sweepRoot, { recursive: true, force: true });
 		delete process.env.TMUX;
@@ -76,7 +80,7 @@ describe("runSubagent 保留期清扫挂点（subsessions sweep，节 5.2/5.3）
 
 	it("once 模式 spawn 触发清扫：sweepSubsessions 以 (sessionRoot, 14d) 被调用一次（retentionDays 省略取默认）", async () => {
 		asFn(spawnOnce).mockResolvedValue({ exitCode: 0, output: "done", stderr: "" });
-		setSessionFileResolver(() => PARENT_SESSION_PATH);
+		setSessionFileResolver(() => parentSessionPath);
 
 		await runSubagent("pv-executor", "task", "/cwd", undefined, undefined, undefined, undefined, undefined, false);
 
@@ -88,7 +92,7 @@ describe("runSubagent 保留期清扫挂点（subsessions sweep，节 5.2/5.3）
 	it("visible 模式同样触发清扫（共同路径，非单侧挂点）", async () => {
 		process.env.TMUX = "1";
 		asFn(spawnVisible).mockResolvedValue({ exitCode: 0, output: "visible done", stderr: "" });
-		setSessionFileResolver(() => PARENT_SESSION_PATH);
+		setSessionFileResolver(() => parentSessionPath);
 
 		await runSubagent("pv-executor", "task", "/cwd");
 
@@ -100,7 +104,7 @@ describe("runSubagent 保留期清扫挂点（subsessions sweep，节 5.2/5.3）
 	it("maxAgeMs 换算：sessionRetentionDays 配置覆盖 3 → sweepSubsessions 收到 3d", async () => {
 		asFn(getEffectiveConfig).mockReturnValue({ config: { sessionRoot: sweepRoot, sessionRetentionDays: 3 }, sources: {} });
 		asFn(spawnOnce).mockResolvedValue({ exitCode: 0, output: "done", stderr: "" });
-		setSessionFileResolver(() => PARENT_SESSION_PATH);
+		setSessionFileResolver(() => parentSessionPath);
 
 		await runSubagent("pv-executor", "task", "/cwd", undefined, undefined, undefined, undefined, undefined, false);
 
@@ -110,7 +114,7 @@ describe("runSubagent 保留期清扫挂点（subsessions sweep，节 5.2/5.3）
 	it("清扫抛错不阻塞 spawn：spawnOnce 仍执行、runSubagent 正常返回、留痕", async () => {
 		asFn(sweepSubsessions).mockImplementation(() => { throw new Error("sweep boom"); });
 		asFn(spawnOnce).mockResolvedValue({ exitCode: 0, output: "done", stderr: "" });
-		setSessionFileResolver(() => PARENT_SESSION_PATH);
+		setSessionFileResolver(() => parentSessionPath);
 
 		const result = await runSubagent("pv-executor", "task", "/cwd", undefined, undefined, undefined, undefined, undefined, false);
 

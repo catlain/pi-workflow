@@ -11,6 +11,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
+import * as fs from "node:fs";
 import { getEffectiveConfig } from "@pi-atelier/shared-utils";
 
 /** 子会话记录配置 schema */
@@ -58,24 +59,35 @@ export function resolveSubagentSessionConfig(cwd: string): SubagentSessionConfig
 	return { sessionRoot, sessionRetentionDays };
 }
 
+/** 首行读取缓冲：pi 会话首行 header 约 200 字节，64KB 足够；父记录整体可达数十 MB，禁止整文件读入 */
+const FIRST_LINE_BUFFER_BYTES = 64 * 1024;
+
 /**
- * 从父会话记录路径提取父会话 id（纯函数，提取不到返回空串、不抛）。
+ * 从父会话记录首行 header 读父会话 id（subagent-session-retention D1 修订：
+ * pi 对 --session 指向的自定义文件名不改名、自生成 id——文件名尾段与真实
+ * 会话 id 会分叉，父会话 id 只认记录首行 header.id，不从文件名提取）。
  *
- * parentSessionPath 形如 `…/<slug>/<前缀>_<sid>.jsonl`（前缀为时间戳、
- * sid 为 UUID，两者均不含下划线），取文件名尾段 `_<sid>.jsonl` 中的 sid。
- * 兼容 Windows 反斜杠与正斜杠分隔符（含混合）；提取不到（空输入 /
- * 无下划线尾段 / 无 .jsonl 后缀 / sid 段为空）返回空字符串。
+ * 用 openSync + readSync 只读到首个换行（缓冲 64KB）；文件不存在 / 无换行 /
+ * 首行非 JSON / 无 id 字段——直接上抛，不兜底、不回退（fail-fast：subagent
+ * 调用时父记录必已落盘——助手消息先于工具执行写入，异常情形暴露优于掩盖）。
  *
  * @param parentSessionPath 父会话记录路径（_sessionFileResolver 通道）
  */
-export function extractParentSessionId(parentSessionPath: string): string {
-	if (!parentSessionPath) return "";
-	const fileName = parentSessionPath.split(/[\\/]/).pop() ?? "";
-	if (!fileName.endsWith(".jsonl")) return "";
-	const idx = fileName.lastIndexOf("_");
-	// 尾段 `_<sid>.jsonl`：下划线之后、.jsonl 之前须非空
-	const sidStart = idx + 1;
-	const sidEnd = fileName.length - ".jsonl".length;
-	if (idx < 0 || sidStart >= sidEnd) return "";
-	return fileName.slice(sidStart, sidEnd);
+export function readParentSessionId(parentSessionPath: string): string {
+	const fd = fs.openSync(parentSessionPath, "r");
+	try {
+		const buf = Buffer.alloc(FIRST_LINE_BUFFER_BYTES);
+		const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+		const nl = buf.subarray(0, bytes).indexOf(0x0a);
+		if (nl < 0) {
+			throw new Error(`父会话记录首行无换行符，header.id 不可解析：${parentSessionPath}`);
+		}
+		const header = JSON.parse(buf.subarray(0, nl).toString("utf-8")) as { id?: unknown };
+		if (typeof header.id !== "string" || header.id.length === 0) {
+			throw new Error(`父会话记录首行 header 无 id 字段：${parentSessionPath}`);
+		}
+		return header.id;
+	} finally {
+		fs.closeSync(fd);
+	}
 }

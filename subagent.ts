@@ -24,7 +24,7 @@ import {
 	resolveOrchestratorName,
 } from "./intercom-bridge";
 import { isSystemicSubagentFailure, buildSystemicFailureResult } from "./utils";
-import { extractParentSessionId, resolveSubagentSessionConfig } from "./subagent-session-config";
+import { readParentSessionId, resolveSubagentSessionConfig } from "./subagent-session-config";
 import { sweepSubsessions } from "./subsession-sweep";
 
 /** 模块级 session 文件解析器，由各扩展在 session_start 时注册 */
@@ -43,8 +43,10 @@ function formatTimestamp(d: Date): string {
 
 /**
  * 解析子会话记录最终路径 <sessionRoot>/<父会话id>/<YYYYMMDD-HHmmss>-<agent名>-<4位随机>.jsonl
- * 并递归创建目录。parentSessionPath 为空或提取不到父会话 id 时返回 undefined（回退：
- * visible 用任务目录内 session.jsonl、once 用 Temp 临时文件——spawn 不阻塞、不落 sessions 根）。
+ * 并递归创建目录。回退的唯一触发条件 = parentSessionPath 为空（resolver 未注册，D1：
+ * visible 用任务目录内 session.jsonl、once 用 Temp 临时文件——spawn 不阻塞、不落 sessions 根）；
+ * 否则读父记录首行 header.id 作目录名（D1 修订：不从文件名尾段提取——文件名与真实会话 id
+ * 会分叉），父记录读取失败直接上抛、不兑底。
  */
 function resolveSubsessionFilePath(
 	parentSessionPath: string | undefined,
@@ -52,8 +54,7 @@ function resolveSubsessionFilePath(
 	cwd: string,
 ): string | undefined {
 	if (!parentSessionPath) return undefined;
-	const parentId = extractParentSessionId(parentSessionPath);
-	if (!parentId) return undefined;
+	const parentId = readParentSessionId(parentSessionPath);
 	const { sessionRoot } = resolveSubagentSessionConfig(cwd);
 	const dir = path.join(sessionRoot, parentId);
 	fs.mkdirSync(dir, { recursive: true });

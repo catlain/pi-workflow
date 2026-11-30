@@ -55,6 +55,8 @@ vi.mock("node:fs", () => ({ default: fsMock, ...fsMock }));
 const { safeCleanupMock } = vi.hoisted(() => ({ safeCleanupMock: vi.fn(() => Promise.resolve()) }));
 vi.mock("../visible-cleanup", () => ({
 	createSafeCleanup: () => safeCleanupMock,
+	// 9.2 新增导出：mock 语义对齐真实实现（透传 + catch 防止 reject 泄漏进 unhandled 队列）
+	runCleanup: (p: Promise<void>) => p.catch(() => {}),
 }));
 
 import { spawnVisible } from "../subagent-spawn-visible";

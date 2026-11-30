@@ -35,6 +35,7 @@ vi.mock("../visible-cleanup", () => ({
 		createSafeCleanupMock(opts);
 		return safeCleanupMock;
 	},
+	runCleanup: (p: Promise<void>) => p.catch(() => {}),
 }));
 
 const { backendMock, termDetect } = vi.hoisted(() => {
