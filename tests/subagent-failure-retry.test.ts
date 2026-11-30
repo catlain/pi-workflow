@@ -27,10 +27,15 @@ vi.mock("../intercom-bridge", () => ({
 	resolveOrchestratorName: vi.fn(async () => undefined),
 	setOrchestratorNameResolver: vi.fn(),
 }));
-vi.mock("../subagent-utils", () => ({
-	writeTempPrompt: vi.fn().mockResolvedValue("/tmp/pi-pv-xxx/system-prompt.md"),
-	getPiCommand: vi.fn(),
-}));
+vi.mock("../subagent-utils", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../subagent-utils")>();
+	return {
+		writeTempPrompt: vi.fn().mockResolvedValue("/tmp/pi-pv-xxx/system-prompt.md"),
+		getPiCommand: vi.fn(),
+		// 真实实现：纯函数无 IO，once 回退路径走它
+		makeFallbackOnceSessionPath: actual.makeFallbackOnceSessionPath,
+	};
+});
 vi.mock("../subagent-spawn-once", () => ({ spawnOnce: vi.fn() }));
 vi.mock("../subagent-spawn-visible", () => ({ spawnVisible: vi.fn() }));
 

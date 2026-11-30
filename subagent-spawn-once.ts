@@ -1,14 +1,12 @@
 /**
- * workflow: 后台 spawn 实现
- *
- * spawnOnce — 后台模式（pipe stdout，流式解析 JSON）
- * 使用 SubagentSession 管理输出收集和退出控制
+ * workflow: 后台 spawn 实现 — spawnOnce（pipe stdout，流式解析 JSON，
+ * SubagentSession 管理输出收集和退出控制）
  */
 
 import { spawn } from "node:child_process";
 import { SubagentSession } from "./subagent-session";
 import type { SubagentEvent, SubagentResult } from "./types";
-import { getPiCommand } from "./subagent-utils";
+import { getPiCommand, injectParentSession } from "./subagent-utils";
 import { crossCheckOnceSessionJsonl } from "./subagent-jsonl-signal";
 
 /**
@@ -29,6 +27,7 @@ export function spawnOnce(
 	onEvent?: (event: SubagentEvent) => void,
 	parentSessionPath?: string,
 	extraEnv?: Record<string, string>,
+	sessionFilePath?: string,
 ): Promise<SubagentResult> {
 	const pi = getPiCommand();
 	const args = [
@@ -40,6 +39,10 @@ export function spawnOnce(
 	];
 	if (modelOverride || agentDef.model) {
 		args.push("--model", modelOverride || agentDef.model!);
+	}
+	// 子会话记录最终路径（主路径 = subsessions 落点；回退 = Temp 临时文件）
+	if (sessionFilePath) {
+		args.push("--session", sessionFilePath);
 	}
 	args.push(task);
 
@@ -128,6 +131,12 @@ export function spawnOnce(
 
 		proc.on("close", (code) => {
 			clearTimers();
+			// 注入时机（D3）：close 即进程已退出、管道已关闭，对已知 --session 路径直接注入
+			// 注入直用已知路径，不做任何文件搜索（slug 搜索已随 D4 退役，每文件只注入一次）；
+			// 无已知路径或无父会话路径时跳过不报错
+			if (sessionFilePath && parentSessionPath) {
+				injectParentSession(sessionFilePath, parentSessionPath);
+			}
 			// 处理剩余未解析的 stdout
 			const remaining = stdout.slice(processedOffset);
 			for (const line of remaining.split("\n")) {
@@ -137,24 +146,23 @@ export function spawnOnce(
 			const exitCode = code ?? 1;
 			const output = session.formatOutput("(no output)");
 
-			// 正常路径（有 assistant 文本）零变化：立即返回，不等待、不交叉校验。
-			// 触发条件取「未收集到任何文本」而非 isEmptyPlaceholderOutput 的包含匹配，
-			// 避免正文里恰好含占位字面量的真实输出被误判。
+			// 正常路径（有 assistant 文本）零变化：立即返回不等待不校验。触发条件取「未收集到任何文本」
+			// 而非 isEmptyPlaceholderOutput 包含匹配，避免正文恰好含占位字面量的真实输出被误判
 			if (session.formatOutput("").trim() !== "") {
 				session.resolveOnce({ exitCode, output, stderr });
 				return;
 			}
 
 			// 空占位形态 → once 模式信号源=jsonl 交叉校验（spec: subagent-spawn-runtime）。
-			// 先等 JSONL_CROSS_CHECK_DELAY_MS（bash 异常退出时 pi 孤儿进程尚在跑、jsonl 未刷盘的窗口），
-			// 再按 capturedSessionId 定位子会话文件判定；注入 error 后由 runSubagent 归系统性失败档（不重试）。
+			// 先等 JSONL_CROSS_CHECK_DELAY_MS（尾刷容忍窗），再直读 spawn 已知的 --session 路径判定
+			//（主路径 = subsessions 落点，回退 = Temp 路径，slug 搜索已退役）；注入 error 归系统性失败档（不重试）。
 			setTimeout(() => {
 				if (session.isDone) return; // 等待窗内已被 abort / 超时先行 resolve
 				session.resolveOnce({
 					exitCode,
 					output,
 					stderr,
-					error: crossCheckOnceSessionJsonl(session.capturedSessionId, cwd, code, stderr),
+					error: crossCheckOnceSessionJsonl(sessionFilePath, session.capturedSessionId, code, stderr),
 				});
 			}, JSONL_CROSS_CHECK_DELAY_MS);
 		});

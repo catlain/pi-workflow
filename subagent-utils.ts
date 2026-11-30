@@ -5,7 +5,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import { randomBytes } from "node:crypto";
 import { sweepStaleVisibleTaskDirs } from "./proc-guard";
+
+/** 回退路径的子会话记录文件：Temp 临时 jsonl（不留存、不进 sessions 根）；once 回退与 visible 降级 spawnOnce 兜底共用。 */
+export function makeFallbackOnceSessionPath(): string {
+	return path.join(os.tmpdir(), `pi-subsession-${randomBytes(4).toString("hex")}.jsonl`);
+}
 
 /**
  * 将 Windows 反斜杠路径转为 Unix 正斜杠路径。
@@ -34,65 +40,6 @@ export function injectParentSession(sessionFilePath: string, parentPath: string)
 		} catch { /* 首行不是有效 JSON，跳过 */ }
 	} catch { /* 文件不存在或无法读取，跳过 */ }
 }
-
-/**
- * 通过 sessionId 查找子代理 session 文件路径（只读定位，无副作用）。
- * 路径推导：PI_CODING_AGENT_SESSION_DIR ∨ ~/.pi/agent/sessions + cwd slug 子目录
- * + 首行 header.id 匹配（按修改时间降序，只查最近 20 个 .jsonl）。
- *
- * 从 findAndInjectParentSession 抽出（opsx-subarch-cmds-late 7.1），
- * 供 spawnOnce close 分支的 jsonl 交叉校验复用；路径推导逻辑零变化。
- *
- * @returns 命中返回 session 文件路径；未命中（sessionId 空 / 目录缺失 / 无匹配）返回 undefined
- */
-export function findSessionFileById(sessionId: string | undefined, cwd: string): string | undefined {
-	if (!sessionId) return undefined;
-	const baseDir = process.env.PI_CODING_AGENT_SESSION_DIR
-		|| path.join(os.homedir(), ".pi/agent/sessions");
-	if (!fs.existsSync(baseDir)) return;
-
-	// 从 cwd 推导 session 子目录——与 pi SDK session-manager 的 slug 公式逐字一致
-	// （去掉单个前导分隔符；其余 / 与 \ 与盘符冒号全部换成 -）。只替换 / 时 Windows 盘符
-	// 冒号残留 → 永远定位不到 pi 实际写入的目录（findAndInjectParentSession 曾因此在 Windows 静默空转）。
-	const cwdSlug = "--" + cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--";
-	const sessionDir = path.join(baseDir, cwdSlug);
-	if (!fs.existsSync(sessionDir)) return undefined;
-
-	try {
-		// 按修改时间降序，优先检查最近的文件
-		const files = fs.readdirSync(sessionDir)
-			.filter(f => f.endsWith(".jsonl"))
-			.map(f => ({ name: f, mtime: fs.statSync(path.join(sessionDir, f)).mtimeMs }))
-			.sort((a, b) => b.mtime - a.mtime)
-			.slice(0, 20);
-
-		for (const { name } of files) {
-			const filePath = path.join(sessionDir, name);
-			try {
-				const fd = fs.openSync(filePath, "r");
-				const buf = Buffer.alloc(500);
-				fs.readSync(fd, buf, 0, 500, 0);
-				fs.closeSync(fd);
-				const firstLine = buf.toString("utf-8").split("\n")[0];
-				const header = JSON.parse(firstLine);
-				if (header.id === sessionId) return filePath;
-			} catch { /* skip */ }
-		}
-	} catch { /* skip */ }
-	return undefined;
-}
-
-/**
- * 通过 sessionId 查找子代理 session 文件并注入 parentSession。
- * 用于 spawnOnce 模式（session 文件路径未知，需要按 ID 搜索）。
- * 定位委托 findSessionFileById（抽取后本调用方行为零变化）。
- */
-export function findAndInjectParentSession(sessionId: string | undefined, parentPath: string, cwd: string): void {
-	if (!sessionId || !parentPath) return;
-	const filePath = findSessionFileById(sessionId, cwd);
-	if (filePath) injectParentSession(filePath, parentPath);
-}
-
 /**
  * 获取启动 pi 的 command + args。
  * 优先用当前进程的可执行文件路径，回退到 PATH 中的 "pi"。
@@ -130,8 +77,8 @@ export interface VisibleTaskDir {
 }
 
 /**
- * 创建可见模式的临时目录和启动脚本。
- * 调用方负责在结束时删除 taskDir。
+ * 创建可见模式的临时目录和启动脚本；调用方负责结束时删除 taskDir。
+ * sessionFilePath：子会话记录最终路径（subsessions 落点），缺省落任务目录内 session.jsonl（回退行为）。
  */
 export function createVisibleTaskDir(
 	task: string,
@@ -140,6 +87,7 @@ export function createVisibleTaskDir(
 	agentDef: { tools: string[]; model?: string },
 	modelOverride?: string,
 	extraEnv?: Record<string, string>,
+	sessionFilePath?: string,
 ): VisibleTaskDir {
 	const taskDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-visible-"));
 	// 顺带清扫超龄残留（主进程意外退出导致清理回调丢失的目录）
@@ -147,7 +95,8 @@ export function createVisibleTaskDir(
 	const taskFile = path.join(taskDir, "task.txt");
 	fs.writeFileSync(taskFile, task, { encoding: "utf-8" });
 
-	const sessionFile = path.join(taskDir, "session.jsonl");
+	// 外部传入的最终路径优先（subsessions 落点）；缺省回退任务目录内 session.jsonl
+	const sessionFile = sessionFilePath ?? path.join(taskDir, "session.jsonl");
 
 	const modelArg = (modelOverride || agentDef.model)
 		? ` --model ${modelOverride || agentDef.model}`

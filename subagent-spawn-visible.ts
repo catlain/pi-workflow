@@ -1,13 +1,10 @@
 /**
  * workflow: 可见模式 spawn 实现
  *
- * spawnVisible — 在终端分屏中启动 pi 子进程，用户可实时观察
- * 支持 WezTerm（优先）和 tmux，都不可用时降级到后台模式
- * 使用 SubagentSession 管理输出收集和退出控制
- *
- * 自动退出机制：launch.sh 注入 PI_SUBAGENT_AUTO_EXIT=1，
- * 子代理进程内由 pi-workflow 扩展入口的 agent_end handler
- * 延迟退出（让 TUI 渲染末尾输出并完成 session.jsonl 刷盘）。
+ * spawnVisible — 在终端分屏中启动 pi 子进程（WezTerm 优先 / tmux / 都不可用降级后台），
+ * SubagentSession 管理输出收集和退出控制。自动退出机制：launch.sh 注入
+ * PI_SUBAGENT_AUTO_EXIT=1，子代理进程内由扩展入口 agent_end handler 延迟退出
+ * （让 TUI 渲染末尾输出并完成 session.jsonl 刷盘）。
  */
 
 import { execSync } from "node:child_process";
@@ -15,7 +12,7 @@ import * as fs from "node:fs";
 import type { SubagentEvent, SubagentResult } from "./types";
 import { spawnOnce } from "./subagent-spawn-once";
 import { SubagentSession } from "./subagent-session";
-import { createVisibleTaskDir, injectParentSession } from "./subagent-utils";
+import { createVisibleTaskDir, injectParentSession, makeFallbackOnceSessionPath } from "./subagent-utils";
 import { checkSessionJsonlTermination } from "./subagent-jsonl-signal";
 import { detectTerminal, getBackend } from "./term-backend";
 import type { TermBackend } from "./term-backend";
@@ -36,9 +33,10 @@ export function spawnVisible(
 	onEvent?: (event: SubagentEvent) => void,
 	parentSessionPath?: string,
 	extraEnv?: Record<string, string>,
+	sessionFilePath?: string,
 ): Promise<SubagentResult> {
 	const { taskDir, sessionFile, launchScript } = createVisibleTaskDir(
-		task, cwd, systemPromptPath, agentDef, modelOverride, extraEnv,
+		task, cwd, systemPromptPath, agentDef, modelOverride, extraEnv, sessionFilePath,
 	);
 
 	// 检测终端类型，不可用则降级到后台模式
@@ -48,6 +46,9 @@ export function spawnVisible(
 		return spawnOnce(
 			task, cwd, systemPromptPath, agentDef,
 			signal, modelOverride, timeoutMs, onEvent, parentSessionPath, extraEnv,
+			// 降级后任务目录已删、sessionFile 不再可用：主路径透传 subsessions 落点，
+			// 回退（无 sessionFilePath）兜底 Temp 临时文件——任何场景不落 sessions 根
+			sessionFilePath ?? makeFallbackOnceSessionPath(),
 		);
 	}
 
@@ -60,26 +61,31 @@ export function spawnVisible(
 		return spawnOnce(
 			task, cwd, systemPromptPath, agentDef,
 			signal, modelOverride, timeoutMs, onEvent, parentSessionPath, extraEnv,
+			sessionFilePath ?? makeFallbackOnceSessionPath(),
 		);
 	}
 
 	// ─── SubagentSession 管理输出收集和退出 ─────────
 
-	const agentSession = new SubagentSession({
-		onEvent,
-		beforeResolve: (result) => {
-			if (parentSessionPath && fs.existsSync(sessionFile)) {
-				injectParentSession(sessionFile, parentSessionPath);
-			}
-		},
-	});
+	// 注入时机（D3）：不再挂 beforeResolve（resolve 前子进程可能仍存活，首行重写与追加写竞态），
+	// 挪到 safeCleanup 死透确认之后、rmSync 之前；目标 = 最终路径 sessionFilePath；
+	// 回退路径（sessionFilePath 为空，记录落 Temp 任务目录）不注入，保持现状
+	const agentSession = new SubagentSession({ onEvent });
 
 	return new Promise<SubagentResult>((resolve) => {
 		let lastLine = 0;
 		let lastActivityTime = Date.now();
 
-		// 有序安全清理：目录删除永不早于 pane 内进程树死透确认（实现见 visible-cleanup.ts）
-		const safeCleanup = createSafeCleanup({ taskDir, paneId, backend });
+		// 有序安全清理：目录删除永不早于 pane 内进程树死透确认（实现见 visible-cleanup.ts）；
+		// parentSession 注入挂 beforeRemove 前置回调（死透后时点由 cleanup 保证）
+		const safeCleanup = createSafeCleanup({
+			taskDir, paneId, backend,
+			beforeRemove: () => {
+				if (sessionFilePath && parentSessionPath) {
+					injectParentSession(sessionFilePath, parentSessionPath);
+				}
+			},
+		});
 
 		// ─── 轮询 session.jsonl ─────────────────
 

@@ -7,16 +7,21 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SubagentSession } from "../subagent-session";
 
-vi.mock("../subagent-utils", () => ({
-	getPiCommand: vi.fn(() => ({ command: "node", args: ["/usr/local/bin/pi"] })),
-	createVisibleTaskDir: vi.fn(() => ({
-		taskDir: "/tmp/pi-visible-test",
-		taskFile: "/tmp/pi-visible-test/task.txt",
-		sessionFile: "/tmp/pi-visible-test/session.jsonl",
-		launchScript: "/tmp/pi-visible-test/launch.sh",
-	})),
-	injectParentSession: vi.fn(),
-}));
+// makeFallbackOnceSessionPath 用真实实现（纯函数无 IO）：降级兑底路径断言才真实
+vi.mock("../subagent-utils", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../subagent-utils")>();
+	return {
+		getPiCommand: vi.fn(() => ({ command: "node", args: ["/usr/local/bin/pi"] })),
+		createVisibleTaskDir: vi.fn(() => ({
+			taskDir: "/tmp/pi-visible-test",
+			taskFile: "/tmp/pi-visible-test/task.txt",
+			sessionFile: "/tmp/pi-visible-test/session.jsonl",
+			launchScript: "/tmp/pi-visible-test/launch.sh",
+		})),
+		injectParentSession: vi.fn(),
+		makeFallbackOnceSessionPath: actual.makeFallbackOnceSessionPath,
+	};
+});
 vi.mock("../subagent-spawn-once", () => ({
 	spawnOnce: vi.fn(() => Promise.resolve({ exitCode: 0, output: "fallback", stderr: "" })),
 }));
@@ -188,7 +193,7 @@ describe("spawnVisible", () => {
 		);
 		expect(createVisibleTaskDir).toHaveBeenCalledWith(
 			"task", "/cwd", "/tmp/prompt.md", { tools: ["read"] },
-			undefined, { PI_SUBAGENT_RUN_ID: "run-abc" },
+			undefined, { PI_SUBAGENT_RUN_ID: "run-abc" }, undefined,
 		);
 	});
 });

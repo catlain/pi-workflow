@@ -12,7 +12,6 @@
  */
 
 import * as fs from "node:fs";
-import { findSessionFileById } from "./subagent-utils";
 
 /** 判定结果：ok=false 时 reason 说明异常形态（拼入系统性失败档报错） */
 export interface JsonlTerminationSignal {
@@ -51,14 +50,16 @@ const ONCE_CROSS_CHECK_SOURCE = "once 模式信号源=jsonl 交叉校验";
  * once 模式失败信号源：空占位形态下的 jsonl 交叉校验（与 visible 模式信号源对齐）。
  * 由 subagent-spawn-once.ts 的 close 分支在等待尾刷容忍窗后调用：
  * - 无 session 事件 → 子会话未建立，直接判异常（不查文件）
- * - 有 session 事件 → findSessionFileById 定位子会话文件；缺失或终结形态异常 → 判异常
+ * - 有 session 事件 → 直读 spawn 已知的 --session 路径（主路径 = subsessions 落点，
+ *   回退 = Temp 临时文件；按 cwd slug 目录推导搜索的 findSessionFileById 已退役）；
+ *   缺失或终结形态异常 → 判异常
  * - 判定正常 → 返回 undefined（不注入 error，维持现行为）
  *
  * @returns 异常形态返回 error 文案（含 sessionId 与判定原因）；正常返回 undefined
  */
 export function crossCheckOnceSessionJsonl(
+	sessionFilePath: string | undefined,
 	capturedSessionId: string | undefined,
-	cwd: string,
 	exitCode: number | null,
 	stderr: string,
 ): string | undefined {
@@ -66,11 +67,10 @@ export function crossCheckOnceSessionJsonl(
 	if (!capturedSessionId) {
 		return `${ONCE_CROSS_CHECK_SOURCE}：stdout 无 session 事件，子会话未建立（${exitInfo}，bash 包装退出码不可信）`;
 	}
-	const sessionFile = findSessionFileById(capturedSessionId, cwd);
-	if (!sessionFile) {
-		return `${ONCE_CROSS_CHECK_SOURCE}：子会话 ${capturedSessionId} 的 session.jsonl 缺失（session 目录中未找到该会话文件）（${exitInfo}）`;
+	if (!sessionFilePath) {
+		return `${ONCE_CROSS_CHECK_SOURCE}：子会话 ${capturedSessionId} 的已知 --session 路径缺失，无法直读校验（${exitInfo}）`;
 	}
-	const signal = checkSessionJsonlTermination(sessionFile);
+	const signal = checkSessionJsonlTermination(sessionFilePath);
 	if (signal.ok) return undefined;
-	return `${ONCE_CROSS_CHECK_SOURCE}：子会话 ${capturedSessionId} 的 ${signal.reason}（${exitInfo}）`;
+	return `${ONCE_CROSS_CHECK_SOURCE}：子会话 ${capturedSessionId} 的 ${signal.reason}（已知路径 ${sessionFilePath}，${exitInfo}）`;
 }

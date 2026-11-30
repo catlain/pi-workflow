@@ -8,10 +8,11 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { randomBytes } from "node:crypto";
 import type { SubagentResult, SubagentEvent } from "./types";
 import {
 	createVisibleTaskDir,
-	findAndInjectParentSession,
+	makeFallbackOnceSessionPath,
 	writeTempPrompt,
 } from "./subagent-utils";
 import { loadAgentDef } from "@pi-atelier/shared-utils";
@@ -23,6 +24,8 @@ import {
 	resolveOrchestratorName,
 } from "./intercom-bridge";
 import { isSystemicSubagentFailure, buildSystemicFailureResult } from "./utils";
+import { extractParentSessionId, resolveSubagentSessionConfig } from "./subagent-session-config";
+import { sweepSubsessions } from "./subsession-sweep";
 
 /** 模块级 session 文件解析器，由各扩展在 session_start 时注册 */
 let _sessionFileResolver: (() => string | undefined) | undefined;
@@ -30,6 +33,31 @@ let _sessionFileResolver: (() => string | undefined) | undefined;
 /** 各扩展在 session_start hook 中调用，注册当前会话文件路径的获取方式 */
 export function setSessionFileResolver(resolver: (() => string | undefined) | undefined) {
 	_sessionFileResolver = resolver;
+}
+
+/** 本地时间戳 YYYYMMDD-HHmmss（仅作标识与排序，时间事实以记录行为准） */
+function formatTimestamp(d: Date): string {
+	const p = (n: number) => String(n).padStart(2, "0");
+	return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/**
+ * 解析子会话记录最终路径 <sessionRoot>/<父会话id>/<YYYYMMDD-HHmmss>-<agent名>-<4位随机>.jsonl
+ * 并递归创建目录。parentSessionPath 为空或提取不到父会话 id 时返回 undefined（回退：
+ * visible 用任务目录内 session.jsonl、once 用 Temp 临时文件——spawn 不阻塞、不落 sessions 根）。
+ */
+function resolveSubsessionFilePath(
+	parentSessionPath: string | undefined,
+	agentName: string,
+	cwd: string,
+): string | undefined {
+	if (!parentSessionPath) return undefined;
+	const parentId = extractParentSessionId(parentSessionPath);
+	if (!parentId) return undefined;
+	const { sessionRoot } = resolveSubagentSessionConfig(cwd);
+	const dir = path.join(sessionRoot, parentId);
+	fs.mkdirSync(dir, { recursive: true });
+	return path.join(dir, `${formatTimestamp(new Date())}-${agentName}-${randomBytes(2).toString("hex")}.jsonl`);
 }
 
 /** 格式约束，拼入 task 让子代理自检，执行后验证 */
@@ -78,6 +106,17 @@ export async function runSubagent(
 	visible: boolean = true,
 	extraEnv?: Record<string, string>,
 ): Promise<SubagentResult> {
+	// 保留期清扫（subagent-session-retention D5/D6）：visible 与 once 共同路径、
+	// 重试循环之前，每次工具调用执行一次；SHALL NOT 只挂 visible 专用的
+	// createVisibleTaskDir（once-only 环境将永不触发清扫）。失败留痕不阻塞
+	// spawn（try/catch 静默风格同 sweepStaleVisibleTaskDirs）
+	try {
+		const { sessionRoot, sessionRetentionDays } = resolveSubagentSessionConfig(cwd);
+		sweepSubsessions(sessionRoot, sessionRetentionDays * 86_400_000);
+	} catch (e) {
+		console.error("[subsession-sweep] runSubagent 入口清扫失败:", e);
+	}
+
 	const agentDef = loadAgentDef(agentName, cwd);
 	if (!agentDef) {
 		throw new Error(`子代理定义 "${agentName}" 未找到。请确保 ${agentName}.md 在 ~/.pi/agent/agents/、~/.agents/agents/ 或项目级 .pi/agents/ 中存在。`);
@@ -109,15 +148,16 @@ export async function runSubagent(
 			const taskForAttempt = attempt === 0 ? fullTask
 				: `${fullTask}\n\n---\n\n⚠️ 你上一轮的输出不符合格式约束：\n${validateOutputConstraints(lastResult!.output, outputConstraints!).join("\n")}\n\n请修正格式后重新输出完整的审查结果。不要重复工具调用，直接输出修正后的文本。`;
 
+			// 子会话记录路径（每次 spawn 新文件名防同秒碰撞）：主路径 = subsessions 最终位置；
+			// 回退 → visible undefined（spawnVisible 用任务目录内 session.jsonl）、once Temp 临时文件
+			const subsessionFile = resolveSubsessionFilePath(parentSessionPath, agentName, cwd);
+			const sessionFilePath = useVisible
+				? subsessionFile
+				: subsessionFile ?? makeFallbackOnceSessionPath();
 			const result = useVisible
-				? await spawnVisible(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env)
-				: await spawnOnce(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env);
+				? await spawnVisible(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env, sessionFilePath)
+				: await spawnOnce(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env, sessionFilePath);
 			lastResult = result;
-
-			// 后台模式：子进程退出后通过 sessionId 查找 session 文件并注入 parentSession
-			if (!useVisible && parentSessionPath && result.subSessionId) {
-				findAndInjectParentSession(result.subSessionId, parentSessionPath, cwd);
-			}
 
 			// 系统性失败（error 字段 / timedOut / 空占位输出兼 stderr 非空，含 visible jsonl 终结形态信号）：
 			// spawn 层阵亡，重试无效——组装失败档（error 必填 + stderr 尾部透出）直接返回，不消耗重试次数

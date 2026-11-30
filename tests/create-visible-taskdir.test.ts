@@ -94,6 +94,17 @@ describe("createVisibleTaskDir — launch.sh 生成", () => {
 		} finally { cleanupDir(dir.taskDir); }
 	});
 
+	// subagent-session-retention 节 2（D2）：主路径 --session 指 subsessions 最终路径，不再落任务目录
+	it("sessionFilePath 传入时 launch.sh 的 --session 指向该最终路径", () => {
+		const finalPath = "/root/subsessions/abc/20261130-143025-pv-executor-a1b2.jsonl";
+		const dir = createVisibleTaskDir("task", "/cwd", "/tmp/prompt.md", { tools: ["read"] }, undefined, undefined, finalPath);
+		try {
+			const script = fs.readFileSync(dir.launchScript, "utf-8");
+			expect(script).toContain(`--session '${finalPath}'`);
+			expect(dir.sessionFile).toBe(finalPath);
+		} finally { cleanupDir(dir.taskDir); }
+	});
+
 	it("modelOverride 写入 --model 参数", () => {
 		const dir = createVisibleTaskDir("task", "/cwd", "/tmp/prompt.md", { tools: ["read"] }, "zai/glm-5.2");
 		try {

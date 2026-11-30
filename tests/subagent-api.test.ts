@@ -24,11 +24,15 @@ vi.mock("../intercom-bridge", () => ({
 	setOrchestratorNameResolver: vi.fn(),
 }));
 
-// mock subagent-utils
-vi.mock("../subagent-utils", () => ({
-	writeTempPrompt: vi.fn().mockResolvedValue("/tmp/pi-pv-xxx/system-prompt.md"),
-	getPiCommand: vi.fn(),
-}));
+// mock subagent-utils（makeFallbackOnceSessionPath 用真实实现：纯函数无 IO，回退路径断言才真实）
+vi.mock("../subagent-utils", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../subagent-utils")>();
+	return {
+		writeTempPrompt: vi.fn().mockResolvedValue("/tmp/pi-pv-xxx/system-prompt.md"),
+		getPiCommand: vi.fn(),
+		makeFallbackOnceSessionPath: actual.makeFallbackOnceSessionPath,
+	};
+});
 
 // mock spawn
 vi.mock("../subagent-spawn-once", () => ({

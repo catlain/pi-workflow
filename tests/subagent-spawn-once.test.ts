@@ -161,4 +161,30 @@ describe("spawnOnce", () => {
 		expect(args).toContain("--model");
 		expect(args).toContain("claude-3");
 	});
+
+	// subagent-session-retention 节 2（D2）：once 启动参数带 --session 最终路径
+	it("传入 sessionFilePath 时 args 含 --session <路径>，且在 task 参数之前", async () => {
+		const finalPath = "/home/u/.pi/agent/subsessions/abc/20261130-143025-pv-executor-a1b2.jsonl";
+		const resultPromise = spawnOnce("task", "/cwd", "/tmp/prompt.md", { tools: ["read"] }, undefined, undefined, undefined, undefined, undefined, undefined, finalPath);
+
+		await emitCloseAndSettle(0);
+		await resultPromise;
+
+		const args = spawnCalls[0][1];
+		const idx = args.indexOf("--session");
+		expect(idx).toBeGreaterThan(-1);
+		expect(args[idx + 1]).toBe(finalPath);
+		// task 位置参数在 --session 之后（pi CLI 约定）
+		expect(args[args.length - 1]).toBe("task");
+		expect(idx).toBeLessThan(args.length - 1);
+	});
+
+	it("未传 sessionFilePath 时无 --session 参数（现行为不变）", async () => {
+		const resultPromise = spawnOnce("task", "/cwd", "/tmp/prompt.md", { tools: ["read"] });
+
+		await emitCloseAndSettle(0);
+		await resultPromise;
+
+		expect(spawnCalls[0][1]).not.toContain("--session");
+	});
 });
