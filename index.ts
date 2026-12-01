@@ -17,7 +17,12 @@ export { spawnOnce } from "./subagent-spawn-once";
 export { spawnVisible } from "./subagent-spawn-visible";
 export { SubagentSession } from "./subagent-session";
 export { detectTerminal, getBackend, type TermBackend } from "./term-backend";
-export { resolveSubagentTimeout, DEFAULT_SUBAGENT_TIMEOUT_MS } from "./timeout-config";
+export {
+	InFlightToolTracker,
+	trackOnceEvent,
+	trackVisibleLine,
+} from "./subagent-stall-tracker";
+export { resolveSubagentTimeout, DEFAULT_SUBAGENT_TIMEOUT_MS, resolveSubagentStallMs } from "./timeout-config";
 export { buildIntercomBridge, setOrchestratorNameResolver, resolveOrchestratorName } from "./intercom-bridge";
 export {
 	getSubagentModel,
