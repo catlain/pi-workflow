@@ -13,6 +13,7 @@ import { execFileSync, execSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { shellPathForPane } from "./shell-path";
 import type { TermBackend } from "./term-backend";
 
 /** 主 pane → 第 1 个子 pane 的映射文件路径 */
@@ -84,7 +85,8 @@ export const weztermBackend: TermBackend = {
 				firstSub,
 			];
 		}
-		args.push("--", "bash", command);
+		// shell 路径经 pi 核心解析，不传裸 "bash"（见 shell-path.ts）
+		args.push("--", shellPathForPane(), command);
 
 		const newPaneId = execFileSync("wezterm", args, {
 			encoding: "utf8",

@@ -9,6 +9,7 @@ import { execFileSync, execSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { shellPathForPane } from "./shell-path";
 import type { TermBackend } from "./term-backend";
 
 /** tmux 版：映射文件路径 */
@@ -57,7 +58,8 @@ export const tmuxBackend: TermBackend = {
 			// 第 2+ 个子代理：从第 1 个子 pane 上下分
 			args = ["split-window", "-v", "-d", "-t", firstSub];
 		}
-		args.push("-P", "-F", "#{pane_id}", "bash", command);
+		// shell 路径经 pi 核心解析，不传裸 "bash"（见 shell-path.ts）
+		args.push("-P", "-F", "#{pane_id}", shellPathForPane(), command);
 
 		const newPaneId = execFileSync("tmux", args, { encoding: "utf8" }).trim();
 
