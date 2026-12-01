@@ -10,7 +10,10 @@ export interface SubagentResult {
 	output: string;
 	stderr: string;
 	error?: string;
+	/** 墙钟超时被杀时置位 */
 	timedOut?: boolean;
+	/** 看门狗停滞（stall）判死路径置位（静默超限且无在途硬死线豁免）；墙钟路径不置位 */
+	stalled?: boolean;
 	subSessionId?: string;
 }
 
