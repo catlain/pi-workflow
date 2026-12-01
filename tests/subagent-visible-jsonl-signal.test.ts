@@ -104,6 +104,23 @@ describe("spawnVisible jsonl 终结形态判定（visible 失败信号源，D-C1
 		expect(result.error).toBeUndefined();
 	});
 
+	it("尾刷补读：poll 未消费的完整新行由 finish 尾刷循环补读（spawn-visible L166-167 覆盖）", async () => {
+		fsMock.existsSync.mockReturnValue(true);
+		// readFileSync 调用序（sessionFile）：① poll tick（单行无尾换行 → completeCount=0 → lastLine 不推进）；
+		// ② finish 尾刷循环（两行完整带尾换行 → completeCount=2 > lastLine=0 → L166-167 循环体执行）；
+		// ③ checkSessionJsonlTermination（同内容 → 有 message 事件 → ok → 不注入 error）
+		fsMock.readFileSync
+			.mockReturnValueOnce('{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"poll 未消费的首行"}]}}')
+			.mockReturnValueOnce('{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"poll 未消费的首行"}]}}\n{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"尾刷补读成功"}]}}\n')
+			.mockReturnValueOnce('{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"poll 未消费的首行"}]}}\n{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"尾刷补读成功"}]}}\n');
+		const resultPromise = spawnVisible("task", "/cwd", "/tmp/prompt.md", { tools: ["read"] });
+		await vi.advanceTimersByTimeAsync(5000); // tick：读 jsonl（无完整行）→ pane 死亡 → finish → 尾刷补读
+		const result = await resultPromise;
+		expect(result.error).toBeUndefined();
+		expect(result.exitCode).toBe(0);
+		expect(result.output).toContain("尾刷补读成功");
+	});
+
 	it("防护：超时分支不受 jsonl 判定干扰（timedOut 布尔是原有信号，非 error 字段）", async () => {
 		backendMock.isPaneAlive.mockReturnValue(true); // pane 存活 → 超时分支
 		const resultPromise = spawnVisible("task", "/cwd", "/tmp/prompt.md", { tools: ["read"] }, undefined, undefined, 1000);

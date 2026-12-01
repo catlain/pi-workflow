@@ -20,7 +20,12 @@ vi.mock("@pi-atelier/shared-utils", () => ({
 	})),
 }));
 
-import { resolveSubagentTimeout, DEFAULT_SUBAGENT_TIMEOUT_MS } from "../timeout-config";
+import {
+	resolveSubagentTimeout,
+	DEFAULT_SUBAGENT_TIMEOUT_MS,
+	resolveSubagentStallMs,
+	DEFAULT_SUBAGENT_STALL_MS,
+} from "../timeout-config";
 import { getEffectiveConfig } from "@pi-atelier/shared-utils";
 
 describe("resolveSubagentTimeout — 优先级链", () => {
@@ -70,5 +75,47 @@ describe("resolveSubagentTimeout — 优先级链", () => {
 			expect.objectContaining({ timeoutMs: DEFAULT_SUBAGENT_TIMEOUT_MS, agentTimeouts: {} }),
 			"/proj/dir",
 		);
+	});
+});
+
+describe("resolveSubagentStallMs — 看门狗停滞阈值（Batch 4）", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		configMock.set(undefined);
+	});
+
+	it("无任何配置时代码 fallback（5min）+ 常量字面锁死", () => {
+		expect(DEFAULT_SUBAGENT_STALL_MS).toBe(5 * 60 * 1000);
+		expect(resolveSubagentStallMs("/cwd")).toBe(DEFAULT_SUBAGENT_STALL_MS);
+		expect(resolveSubagentStallMs("/cwd")).toBe(300000);
+	});
+
+	it("配置覆盖（项目层值经 mock 合并语义）", () => {
+		configMock.set({ stallMs: 60000 });
+		expect(resolveSubagentStallMs("/cwd")).toBe(60000);
+	});
+
+	it("省略 stallMs 即默认（与其它字段并存时不受影响）", () => {
+		configMock.set({ timeoutMs: 900000, agentTimeouts: { a: 1000 } });
+		expect(resolveSubagentStallMs("/cwd")).toBe(DEFAULT_SUBAGENT_STALL_MS);
+	});
+
+	it("无效值回退：0 / 负数 / 非数 / NaN", () => {
+		for (const bad of [0, -1, "abc", NaN, null]) {
+			configMock.set({ stallMs: bad });
+			expect(resolveSubagentStallMs("/cwd")).toBe(DEFAULT_SUBAGENT_STALL_MS);
+		}
+	});
+
+	it("与 timeoutMs 并列不互扰：两字段同设各取各值", () => {
+		configMock.set({ timeoutMs: 1800000, stallMs: 45000 });
+		expect(resolveSubagentStallMs("/cwd")).toBe(45000);
+		expect(resolveSubagentTimeout("x", "/cwd")).toBe(1800000);
+	});
+
+	it("与 agentTimeouts 并列不互扰：per-agent 覆盖不影响 stallMs", () => {
+		configMock.set({ agentTimeouts: { "fo-analyzer": 3600000 }, stallMs: 45000 });
+		expect(resolveSubagentStallMs("/cwd")).toBe(45000);
+		expect(resolveSubagentTimeout("fo-analyzer", "/cwd")).toBe(3600000);
 	});
 });

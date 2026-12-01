@@ -144,6 +144,44 @@ describe("buildSystemicFailureResult 组装契约", () => {
 	});
 });
 
+describe("watchdog stalled 分类（Batch 4）", () => {
+	it("stalled 结果 buildSystemicFailureResult：reason 为 watchdog stalled（非 timed out）", () => {
+		const result = buildSystemicFailureResult({
+			exitCode: 1,
+			output: "(stalled, no output for 6 min; in-flight: bash timeout=60s)",
+			stderr: "",
+			stalled: true,
+		});
+		expect(result.output).toContain("[子代理系统性失败] watchdog stalled");
+		expect(result.output).not.toContain("[子代理系统性失败] timed out");
+		expect(result.error).toBe("systemic failure: watchdog stalled");
+		expect(result.exitCode).toBe(1);
+	});
+
+	it("stalled 与 timedOut 两文案可辨（互斥）：两形态 reason 不混同", () => {
+		const stalledResult = buildSystemicFailureResult({ exitCode: 1, output: "(stalled, no output for 5 min)", stderr: "", stalled: true });
+		const timedOutResult = buildSystemicFailureResult({ exitCode: 1, output: "(timed out)", stderr: "", timedOut: true });
+		expect(stalledResult.output).toContain("watchdog stalled");
+		expect(stalledResult.output).not.toContain("timed out");
+		expect(timedOutResult.output).toContain("timed out");
+		expect(timedOutResult.output).not.toContain("watchdog stalled");
+	});
+
+	it("reason 序：stalled 优先于 timedOut（utils reason 链 error > stalled > timedOut > 空占位）", () => {
+		const result = buildSystemicFailureResult({ exitCode: 1, output: "(stalled, no output for 6 min)", stderr: "", timedOut: true, stalled: true });
+		expect(result.output).toContain("watchdog stalled");
+		expect(result.output).not.toContain("[子代理系统性失败] timed out");
+	});
+
+	it("isSystemicSubagentFailure 对 stalled 恒 true（不受空占位/实质输出/timedOut 字段影响）", () => {
+		expect(isSystemicSubagentFailure({ output: "(stalled, no output for 5 min)", stderr: "", stalled: true })).toBe(true);
+		expect(isSystemicSubagentFailure({ output: "(stalled, no output for 6 min; in-flight: bash timeout=60s)", stderr: "", stalled: true })).toBe(true);
+		expect(isSystemicSubagentFailure({ output: "分析结果……", stderr: "", stalled: true })).toBe(true);
+		expect(isSystemicSubagentFailure({ output: "ok", stderr: "", timedOut: true, stalled: true })).toBe(true);
+		expect(isSystemicSubagentFailure({ output: "ok", stderr: "" })).toBe(false); // stalled 缺省不触发
+	});
+});
+
 // ─── barrel 断言（新导出同步 index.ts）───────────────────────────────────
 
 describe("barrel 导出断言", () => {
