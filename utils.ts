@@ -105,9 +105,10 @@ export function isEmptyPlaceholderOutput(output: string): boolean {
  * 有实质输出时 stderr 不参与判定（噪声不误伤）。
  */
 export function isSystemicSubagentFailure(
-	result: { output: string; error?: string; timedOut?: boolean; stderr?: string },
+	result: { output: string; error?: string; timedOut?: boolean; stalled?: boolean; stderr?: string },
 ): boolean {
 	if (result.error) return true;
+	if (result.stalled) return true; // D4：stalled 显式分支（与 timedOut 并列，双置位兼容）
 	if (result.timedOut) return true;
 	return isEmptyPlaceholderOutput(result.output) && !!(result.stderr && result.stderr.trim());
 }
@@ -119,11 +120,14 @@ export function isSystemicSubagentFailure(
  * - exitCode 保持子进程原值（不因判失败而篡改）
  */
 export function buildSystemicFailureResult(result: SubagentResult): SubagentResult {
+	// D4 reason 判定序：error > stalled > timedOut > 空占位（error 保持首位——once 交叉校验注入的 error 依赖此序）
 	const reason = result.error
 		? result.error
-		: result.timedOut
-			? "timed out"
-			: "empty placeholder output with non-empty stderr";
+		: result.stalled
+			? "watchdog stalled"
+			: result.timedOut
+				? "timed out"
+				: "empty placeholder output with non-empty stderr";
 	const stderrTail = result.stderr.trim() ? result.stderr.slice(-STDERR_TAIL_LIMIT) : "";
 	const lines = [`[子代理系统性失败] ${reason}——已跳过自动重试（系统性失败重试无效）。`];
 	if (stderrTail) {

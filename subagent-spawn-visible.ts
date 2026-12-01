@@ -18,9 +18,7 @@ import { detectTerminal, getBackend } from "./term-backend";
 import type { TermBackend } from "./term-backend";
 import { createSafeCleanup, runCleanup } from "./visible-cleanup";
 import { DEFAULT_SUBAGENT_TIMEOUT_MS } from "./timeout-config";
-
-/** 活跃超时：无新输出视为停滞的阈值（与 subagent-spawn-once 的 STALL_MS 语义对齐） */
-const STALL_TIMEOUT_MS = 5 * 60 * 1000;
+import { createStallWatchContext } from "./subagent-stall-context";
 
 export function spawnVisible(
 	task: string,
@@ -34,10 +32,14 @@ export function spawnVisible(
 	parentSessionPath?: string,
 	extraEnv?: Record<string, string>,
 	sessionFilePath?: string,
+	stallMs?: number,
 ): Promise<SubagentResult> {
 	const { taskDir, sessionFile, launchScript } = createVisibleTaskDir(
 		task, cwd, systemPromptPath, agentDef, modelOverride, extraEnv, sessionFilePath,
 	);
+
+	// 看门狗停滞判定上下文（D1/D2/D4，与 once 共享判定语义单点）；stallMs 缺省回落代码默认
+	const stall = createStallWatchContext(stallMs);
 
 	// 检测终端类型，不可用则降级到后台模式
 	const termType = detectTerminal();
@@ -49,6 +51,7 @@ export function spawnVisible(
 			// 降级后任务目录已删、sessionFile 不再可用：主路径透传 subsessions 落点，
 			// 回退（无 sessionFilePath）兜底 Temp 临时文件——任何场景不落 sessions 根
 			sessionFilePath ?? makeFallbackOnceSessionPath(),
+			stallMs, // 降级场景同步透传（漏传则配置静默失效回默认）
 		);
 	}
 
@@ -62,6 +65,7 @@ export function spawnVisible(
 			task, cwd, systemPromptPath, agentDef,
 			signal, modelOverride, timeoutMs, onEvent, parentSessionPath, extraEnv,
 			sessionFilePath ?? makeFallbackOnceSessionPath(),
+			stallMs, // 降级场景同步透传（漏传则配置静默失效回默认）
 		);
 	}
 
@@ -100,7 +104,11 @@ export function spawnVisible(
 					const completeCount = content.endsWith("\n") ? lines.length : Math.max(0, lines.length - 1);
 					if (completeCount > lastLine) lastActivityTime = Date.now();
 					for (let i = lastLine; i < completeCount; i++) {
-						try { agentSession.parseSessionLine(JSON.parse(lines[i])); } catch { /* skip */ }
+						try {
+							const entry = JSON.parse(lines[i]);
+							agentSession.parseSessionLine(entry);
+							stall.trackVisibleLine(entry); // D2 喂入（parseSessionLine 同层）：assistant toolCall 块→start、toolResult 行→end
+						} catch { /* skip */ }
 					}
 					lastLine = completeCount;
 				}
@@ -109,14 +117,17 @@ export function spawnVisible(
 			// 检查 pane 是否存活
 			if (!backend.isPaneAlive(paneId)) void finish();
 
-			// 活跃超时：STALL_TIMEOUT_MS 无新输出视为停滞
-			if (Date.now() - lastActivityTime > STALL_TIMEOUT_MS) {
+			// 活跃超时（D1 两段判定在 stall.stallCheck 内）：只改判定与置位，判死后时序零改动（INV-05/INV-17）
+			const silentMs = stall.stallCheck(lastActivityTime, Date.now());
+			if (silentMs !== null) {
 				agentSession.resolveOnce({
 					exitCode: 1,
-					output: agentSession.formatOutput(`(stalled, no output for ${Math.round(STALL_TIMEOUT_MS / 60000)} min)`),
+					output: agentSession.formatOutput(stall.stalledNote(silentMs)),
+					stalled: true, // D4 双置位：停滞判死保留 timedOut
 					stderr: "",
 					timedOut: true,
 				});
+				stall.tracker.clearAll();
 				clearInterval(pollInterval);
 				clearTimeout(wallTimer);
 				runCleanup(safeCleanup(true), "stalled 活跃超时");
@@ -134,6 +145,7 @@ export function spawnVisible(
 				timedOut: true,
 			});
 			clearInterval(pollInterval);
+			stall.tracker.clearAll();
 			runCleanup(safeCleanup(true), "wallTimer 墙钟超时");
 		}, TIMEOUT_MS);
 
@@ -141,6 +153,7 @@ export function spawnVisible(
 
 		async function finish() {
 			if (agentSession.isDone) return;
+			stall.tracker.clearAll(); // 正常结束路径整表清空（防泄漏）
 
 			// 等子代理尾部刷盘（跨平台：sleep 命令在非 MSYS2 环境不可用）
 			await new Promise((r) => setTimeout(r, 500));

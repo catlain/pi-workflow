@@ -66,7 +66,7 @@ describe("spawnVisible 的 sessionFilePath（subagent-session-retention 节 2）
 		await spawnVisible("task", "/cwd", "/tmp/prompt.md", { tools: ["read"] }, undefined, undefined, undefined, undefined, undefined, undefined, FINAL_PATH);
 		expect(spawnOnce).toHaveBeenCalledWith(
 			"task", "/cwd", "/tmp/prompt.md", { tools: ["read"] },
-			undefined, undefined, undefined, undefined, undefined, undefined, FINAL_PATH,
+			undefined, undefined, undefined, undefined, undefined, undefined, FINAL_PATH, undefined,
 		);
 	});
 

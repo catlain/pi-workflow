@@ -8,6 +8,7 @@ import { SubagentSession } from "./subagent-session";
 import type { SubagentEvent, SubagentResult } from "./types";
 import { getPiCommand, injectParentSession } from "./subagent-utils";
 import { crossCheckOnceSessionJsonl } from "./subagent-jsonl-signal";
+import { createStallWatchContext } from "./subagent-stall-context";
 
 /**
  * 空占位形态下 jsonl 交叉校验前的等待——孤儿进程 jsonl 尾刷容忍窗
@@ -28,6 +29,7 @@ export function spawnOnce(
 	parentSessionPath?: string,
 	extraEnv?: Record<string, string>,
 	sessionFilePath?: string,
+	stallMs?: number,
 ): Promise<SubagentResult> {
 	const pi = getPiCommand();
 	const args = [
@@ -48,6 +50,9 @@ export function spawnOnce(
 
 	const session = new SubagentSession({ onEvent });
 
+	// 看门狗停滞判定上下文（D1/D2/D4，判定语义单点）：喂入 / 两段判定 / 判死文案
+	const stall = createStallWatchContext(stallMs);
+
 	return new Promise<SubagentResult>((resolve) => {
 		const proc = spawn(pi.command, args, {
 			cwd,
@@ -66,7 +71,12 @@ export function spawnOnce(
 			const newData = stdout.slice(processedOffset);
 			for (const line of newData.split("\n")) {
 				if (!line.trim()) continue;
-				try { session.parseStreamEvent(JSON.parse(line)); } catch { /* skip non-JSON */ }
+				try {
+					const evt = JSON.parse(line);
+					session.parseStreamEvent(evt);
+					// 看门狗喂入（D2，parseStreamEvent 同层）：start → 硬死线、end → 按 id 清除
+					stall.trackOnceEvent(evt);
+				} catch { /* skip non-JSON */ }
 			}
 			processedOffset = stdout.lastIndexOf("\n") + 1;
 		});
@@ -97,25 +107,27 @@ export function spawnOnce(
 
 		// ─── 计时器 ─────────────────────────────────
 
-		// 活跃超时：有新输出就续命
+		// 活跃超时看门狗（D1 两段判定在 stall.stallCheck 内）：有新输出就续命
 		let lastActivityTime = Date.now();
-		const STALL_MS = 5 * 60 * 1000;
 		const stallChecker = setInterval(() => {
 			if (session.isDone) { clearInterval(stallChecker); return; }
-			if (Date.now() - lastActivityTime > STALL_MS) {
+			const silentMs = stall.stallCheck(lastActivityTime, Date.now());
+			if (silentMs !== null) {
 				session.resolveOnce({
 					exitCode: 1,
-					output: session.formatOutput("(stalled, no output for 5 min)"),
+					output: session.formatOutput(stall.stalledNote(silentMs)),
 					stderr,
 					timedOut: true,
+					stalled: true, // D4 双置位：停滞判死保留 timedOut
 				});
+				stall.tracker.clearAll();
 				killProc();
 			}
 		}, 5000);
 
 		proc.stdout.prependListener("data", () => { lastActivityTime = Date.now(); });
 
-		// 墙钟兜底
+		// 墙钟兜底：豁免窗的最终上界；判死不置 stalled（D4 墙钟路径只置 timedOut）
 		const TIMEOUT_MS = timeoutMs ?? 30 * 60 * 1000;
 		const wallTimer = setTimeout(() => {
 			session.resolveOnce({
@@ -124,6 +136,7 @@ export function spawnOnce(
 				stderr,
 				timedOut: true,
 			});
+			stall.tracker.clearAll();
 			killProc();
 		}, TIMEOUT_MS);
 
@@ -131,6 +144,7 @@ export function spawnOnce(
 
 		proc.on("close", (code) => {
 			clearTimers();
+			stall.tracker.clearAll(); // D1：close 路径整表清空（纯内存，不涉注入时序）
 			// 注入时机（D3）：close 即进程已退出、管道已关闭，对已知 --session 路径直接注入
 			// 注入直用已知路径，不做任何文件搜索（slug 搜索已随 D4 退役，每文件只注入一次）；
 			// 无已知路径或无父会话路径时跳过不报错
@@ -169,6 +183,7 @@ export function spawnOnce(
 
 		proc.on("error", (err) => {
 			clearTimers();
+			stall.tracker.clearAll(); // D1：error 路径整表清空
 			session.resolveOnce({
 				exitCode: 1,
 				output: session.formatOutput(""),

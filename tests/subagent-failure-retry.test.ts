@@ -17,8 +17,9 @@ vi.mock("@pi-atelier/shared-utils", () => ({
 	loadAgentDef: vi.fn(),
 	getEffectiveConfig: vi.fn(() => ({ config: {}, sources: {} })),
 }));
-vi.mock("../timeout-config", () => ({
+	vi.mock("../timeout-config", () => ({
 	resolveSubagentTimeout: vi.fn(() => 30 * 60 * 1000),
+	resolveSubagentStallMs: vi.fn(() => 5 * 60 * 1000),
 	DEFAULT_SUBAGENT_TIMEOUT_MS: 30 * 60 * 1000,
 	SUBAGENT_TIMEOUT_DEFAULTS: { timeoutMs: 1800000, agentTimeouts: {} },
 }));

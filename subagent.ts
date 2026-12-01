@@ -18,7 +18,7 @@ import {
 import { loadAgentDef } from "@pi-atelier/shared-utils";
 import { spawnOnce } from "./subagent-spawn-once";
 import { spawnVisible } from "./subagent-spawn-visible";
-import { resolveSubagentTimeout } from "./timeout-config";
+import { resolveSubagentTimeout, resolveSubagentStallMs } from "./timeout-config";
 import {
 	buildIntercomBridge,
 	resolveOrchestratorName,
@@ -126,6 +126,9 @@ export async function runSubagent(
 	// 超时单点解析：显式传参 > agentTimeouts > timeoutMs > fallback
 	const effectiveTimeout = resolveSubagentTimeout(agentName, cwd, timeoutMs);
 
+	// 停滞判定阈值单点解析（D3，与墙钟同点）：subagent.stallMs 三层合并，缺省 5min
+	const effectiveStall = resolveSubagentStallMs(cwd);
+
 	// 自动解析当前会话文件路径，用于建立 parentSession 关联
 	const parentSessionPath = _sessionFileResolver?.();
 
@@ -156,8 +159,8 @@ export async function runSubagent(
 				? subsessionFile
 				: subsessionFile ?? makeFallbackOnceSessionPath();
 			const result = useVisible
-				? await spawnVisible(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env, sessionFilePath)
-				: await spawnOnce(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env, sessionFilePath);
+				? await spawnVisible(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env, sessionFilePath, effectiveStall)
+				: await spawnOnce(taskForAttempt, cwd, tmpPromptPath, agentDef, signal, modelOverride, effectiveTimeout, onEvent, parentSessionPath, env, sessionFilePath, effectiveStall);
 			lastResult = result;
 
 			// 系统性失败（error 字段 / timedOut / 空占位输出兼 stderr 非空，含 visible jsonl 终结形态信号）：
