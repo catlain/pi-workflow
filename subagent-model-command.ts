@@ -1,19 +1,31 @@
 /**
  * 子代理模型管理 — 命令 + 拦截器
  *
- * 模型恢复（session_start 钩子）已收敛至包根入口单点：
- * index.ts 默认导出加载时查 isSubagentModelRestored 守卫后调
- * restoreSubagentModel()（design D2 幂等等价），本文件不再注册恢复钩子。
+ * 模型恢复（settings.json subagent.defaultModel）在**本入口模块图内**执行：
+ * pi 对每个扩展入口各建一个 jiti 实例（loader.js loadExtensionModule，
+ * moduleCache:false），manifest 双入口（包根 "." 与本启动器）不共享模块级状态——
+ * 包根入口 index.ts 的恢复对启动器这张图不可见。两入口各自「加载时查
+ * isSubagentModelRestored 守卫后 restoreSubagentModel()」，守卫与状态均按图独立，
+ * 天然幂等（/reload 重载得到新图 → 重新恢复）。
+ * （change package-subagent-launcher 4.2⑧ 实测：仅在包根恢复时，启动器拦截器
+ * 读到空模型，子进程回退主默认模型。）
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	getSubagentModel,
+	isSubagentModelRestored,
 	resolveSelectedByLabel,
+	restoreSubagentModel,
 	setSubagentModel,
 } from "./subagent-model";
 
 export function registerModelManagement(pi: ExtensionAPI): void {
+	// 恢复子代理默认模型（本入口模块图自给自足，早于任何 subagent 工具调用）
+	if (!isSubagentModelRestored()) {
+		restoreSubagentModel();
+	}
+
 	// /subagent-model 命令
 	pi.registerCommand("subagent-model", {
 		description: "设置子代理默认模型。不带参数弹出选择列表。",

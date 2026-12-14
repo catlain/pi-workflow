@@ -33,7 +33,8 @@ import { Type } from "typebox";
 export default function subagentLauncher(pi: ExtensionAPI) {
 	const agents = discoverAgents();
 
-	// /subagent-model 命令 + tool_call 拦截器（模型恢复已收敛至包根入口单点，design D2）
+	// /subagent-model 命令 + tool_call 拦截器 + 模型恢复（在本入口模块图内，
+	// 不依赖包根入口——pi 每个扩展入口各一张模块图，见 subagent-model-command.ts 头注）
 	registerModelManagement(pi);
 
 	// subagent 工具注册
