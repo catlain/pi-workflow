@@ -90,6 +90,18 @@ cp node_modules/pi-ate-workflow/examples/agents/example-researcher.md ~/.pi/agen
 
 复制后重启 pi 即生效；不需要时删除该文件即可。
 
+## ⚠ 从内联 subagent 扩展迁移（升级到 0.5.0 前必读）
+
+0.5.0 起 `subagent` 工具随本包分发。若本机仍有内联扩展 `~/.pi/agent/extensions/subagent/`（以及 settings.json `extensions` 数组中的 `+extensions/subagent/index.ts` 条目），**必须先退役内联，再升级本包**：两者并存时 pi 对同名 `subagent` 工具报硬冲突（`Tool "subagent" conflicts with …`），**所有新启动的 pi 进程都会失败**。
+
+顺序：
+
+1. 从 `~/.pi/agent/settings.json` 的 `extensions` 数组移除 `+extensions/subagent/index.ts`（pi 会自动发现 `~/.pi/agent/extensions/*/index.ts`，只摘条目并不退役，必须紧接着删文件）
+2. 删除目录 `~/.pi/agent/extensions/subagent/`
+3. 升级本包（git 源或 npm），用 `pi -p '只回复 ok'` 确认能启动
+
+内联版与新启动器的工具参数、命令、持久化路径不变，无需改 agent 定义或工作流。只想暂时保留内联版？那就在 settings 里对本包排除启动器入口（见下节），不要两者同时启用。
+
 ## 排除启动器
 
 安装本包会同时获得 `workflow` 工具与 `subagent` 工具 / `/subagent-model` 命令（启动器）。若只要 workflow 工具、不要启动器，可在 settings 的 packages 条目用对象形式排除：
