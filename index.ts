@@ -102,9 +102,12 @@ export default function workflowExtension(pi: ExtensionAPI) {
 		}
 	});
 
-	// 恢复子代理默认模型（settings.json subagent.defaultModel）。
-	// 唯一恢复点（design D2）：迁移前内联 model-command.ts 的 session_start
-	// 恢复钩子已随迁移移除，入口加载单点 + 幂等守卫（/reload 重复加载不重复执行）。
+	// 恢复子代理默认模型（settings.json subagent.defaultModel）——仅作用于本入口模块图。
+	// pi 对每个扩展入口各建 jiti 实例（moduleCache:false），包根入口与启动器入口
+	// （./subagent-launcher.ts）不共享模块级状态：启动器入口图在
+	// subagent-model-command.ts 的 registerModelManagement 以同款守卫自行恢复
+	// （design D2 实施修正）。内联时代的 session_start 恢复钩子已随迁移移除；
+	// 守卫按图独立：/reload 得到新图会重新恢复，同图重复加载不重复执行。
 	if (!isSubagentModelRestored()) {
 		restoreSubagentModel();
 	}

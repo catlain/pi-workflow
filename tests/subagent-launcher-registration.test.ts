@@ -71,7 +71,8 @@ describe("subagent-launcher 注册面", () => {
 		expect(pi.registerCommand).toHaveBeenCalledTimes(1);
 		expect(pi.registerCommand.mock.calls[0][0]).toBe("subagent-model");
 
-		// 拦截器恰一次：唯一的事件注册就是 tool_call（模型恢复已收敛包根，D2）
+		// 拦截器恰一次：唯一的事件注册就是 tool_call（模型恢复不走事件钩子——
+		// registerModelManagement 入口带守卫直接恢复，design D2 实施修正）
 		expect(pi.on.mock.calls.map((c: any[]) => c[0])).toEqual(["tool_call"]);
 	});
 
