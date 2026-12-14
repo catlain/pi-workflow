@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.5.0 - 2026-12-15
+
+- 新增 `subagent` 工具与 `/subagent-model` 命令：subagent 启动器（工具 / 命令 / tool_call 拦截器 / Widget / 模型恢复）随包分发，安装并启用本包即拥有完整子代理工具面（manifest 双入口：`.` + `./subagent-launcher.ts`，可在 settings 中单独排除启动器而保留 workflow 工具）。
+- 携带 0.4.0 之后唯一未发版提交：可见分屏锚点修复（`350998b`：锚点改进程内状态 + 同 window/tab 校验）。
+
+## 0.4.0 - 2026-12-14
+
+- 依赖声明对齐：pi 宿主包收敛为 `peerDependencies`（范围 `"*"`），移除 optionalDependencies；包根 `.npmrc` 含 `legacy-peer-deps=true`（`97e4f2e`）。

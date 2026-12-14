@@ -8,7 +8,10 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { setOrchestratorNameResolver } from "./intercom-bridge";
-import { restoreSubagentModel } from "./subagent-model";
+import {
+	isSubagentModelRestored,
+	restoreSubagentModel,
+} from "./subagent-model";
 
 export { runSubagent, setSessionFileResolver } from "./subagent";
 export { type OutputConstraint } from "./subagent";
@@ -99,6 +102,10 @@ export default function workflowExtension(pi: ExtensionAPI) {
 		}
 	});
 
-	// 恢复子代理默认模型（settings.json subagent.defaultModel）
-	restoreSubagentModel();
+	// 恢复子代理默认模型（settings.json subagent.defaultModel）。
+	// 唯一恢复点（design D2）：迁移前内联 model-command.ts 的 session_start
+	// 恢复钩子已随迁移移除，入口加载单点 + 幂等守卫（/reload 重复加载不重复执行）。
+	if (!isSubagentModelRestored()) {
+		restoreSubagentModel();
+	}
 }

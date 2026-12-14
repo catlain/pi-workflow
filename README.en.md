@@ -76,6 +76,35 @@ Key features:
 - Don't spawn too many subagents simultaneously — resource contention
 - Don't pass huge contexts to subagents — that defeats the isolation purpose
 
+## Example Agent
+
+The package ships a sample agent at `examples/agents/example-researcher.md` (read-only researcher with a read/grep/find/ls whitelist), which doubles as a format reference for `.md` agent definitions.
+
+`discoverAgents` only scans `agents/` directories (global `~/.pi/agent/agents/` + project `<project>/.pi/agents/`); the package's `examples/` directory is **not scanned** — the example never activates automatically. Copy it manually to enable:
+
+```bash
+cp node_modules/pi-ate-workflow/examples/agents/example-researcher.md ~/.pi/agent/agents/
+```
+
+Restart pi to take effect; delete the file to disable.
+
+## Excluding the Launcher
+
+Installing this package gives you both the `workflow` tool and the `subagent` tool / `/subagent-model` command (the launcher). To keep only the workflow tool, exclude the launcher via an object-form packages entry in settings:
+
+```json
+{
+  "packages": [
+    {
+      "source": "npm:pi-ate-workflow",
+      "extensions": ["+", "-./subagent-launcher.ts"]
+    }
+  ]
+}
+```
+
+For git-source consumers, set `source` to `"git:github.com/catlain/pi-workflow"` instead. Filters narrow resources declared in the package manifest: `-./subagent-launcher.ts` excludes the launcher entry (equivalent glob form: `!./subagent-launcher.ts`) while `.` (the package root entry, containing the workflow tool) stays enabled.
+
 ## Limitations
 
 | Limitation | Detail |

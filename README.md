@@ -78,6 +78,35 @@ Key features:
 - Don't spawn too many subagents simultaneously — resource contention
 - Don't pass huge contexts to subagents — that defeats the isolation purpose
 
+## Example Agent
+
+包内附带示例 agent `examples/agents/example-researcher.md`（只读研究员：read/grep/find/ls 四件白名单），兼作 agent 定义 `.md` 格式范例。
+
+`discoverAgents` 只扫描 `agents/` 目录（全局 `~/.pi/agent/agents/` + 项目 `<project>/.pi/agents/`），包内 `examples/` **不在扫描面**——示例不会自动生效，需手动复制：
+
+```bash
+cp node_modules/pi-ate-workflow/examples/agents/example-researcher.md ~/.pi/agent/agents/
+```
+
+复制后重启 pi 即生效；不需要时删除该文件即可。
+
+## 排除启动器
+
+安装本包会同时获得 `workflow` 工具与 `subagent` 工具 / `/subagent-model` 命令（启动器）。若只要 workflow 工具、不要启动器，可在 settings 的 packages 条目用对象形式排除：
+
+```json
+{
+  "packages": [
+    {
+      "source": "npm:pi-ate-workflow",
+      "extensions": ["+", "-./subagent-launcher.ts"]
+    }
+  ]
+}
+```
+
+git source 消费方把 `source` 写为 `"git:github.com/catlain/pi-workflow"` 即可。过滤只收窄包 manifest 已声明的资源：`-./subagent-launcher.ts` 排除启动器入口（等价 glob 写法 `!./subagent-launcher.ts`），`.`（包根入口，含 workflow 工具）保留。
+
 ## Limitations
 
 | Limitation | Detail |

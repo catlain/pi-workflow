@@ -39,6 +39,8 @@
 	"files": [
 		"*.ts",
 		"tests/",
+		"examples/",
+		"CHANGELOG.md",
 		"README.md",
 		"README.en.md",
 		"tsconfig.json",
