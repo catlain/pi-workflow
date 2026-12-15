@@ -88,6 +88,18 @@ cp node_modules/pi-ate-workflow/examples/agents/example-researcher.md ~/.pi/agen
 
 Restart pi to take effect; delete the file to disable.
 
+## ⚠ Migrating from the inline subagent extension (read before upgrading to 0.5.0)
+
+Starting with 0.5.0 the `subagent` tool ships with this package. If your machine still has the inline extension `~/.pi/agent/extensions/subagent/` (and the `+extensions/subagent/index.ts` entry in the `extensions` array of settings.json), **you must retire the inline extension before upgrading this package**: when both coexist, pi reports a hard conflict on the duplicate `subagent` tool (`Tool "subagent" conflicts with …`) and **every newly started pi process fails**.
+
+Order:
+
+1. Remove `+extensions/subagent/index.ts` from the `extensions` array in `~/.pi/agent/settings.json` (pi auto-discovers `~/.pi/agent/extensions/*/index.ts`, so removing the entry alone does not retire it — delete the files right after)
+2. Delete the directory `~/.pi/agent/extensions/subagent/`
+3. Upgrade this package (git source or npm) and confirm pi still starts with `pi -p 'reply with only ok'`
+
+Tool parameters, commands, and the persistence path are unchanged between the inline version and the new launcher — no agent definitions or workflows need editing. Want to keep the inline version for now? Exclude this package's launcher entry in settings instead (see the next section); never enable both at once.
+
 ## Excluding the Launcher
 
 Installing this package gives you both the `workflow` tool and the `subagent` tool / `/subagent-model` command (the launcher). To keep only the workflow tool, exclude the launcher via an object-form packages entry in settings:

@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.5.0 - 2026-12-15
+## Unreleased
+
+- README.en.md 补充「从内联 subagent 扩展迁移」警告节，与中文版对齐
+
+## 0.5.0 - 2026-12-14
 
 - 新增 `subagent` 工具与 `/subagent-model` 命令：subagent 启动器（工具 / 命令 / tool_call 拦截器 / Widget / 模型恢复）随包分发，安装并启用本包即拥有完整子代理工具面（manifest 双入口：`.` + `./subagent-launcher.ts`，可在 settings 中单独排除启动器而保留 workflow 工具）。
 - 携带 0.4.0 之后唯一未发版提交：可见分屏锚点修复（`350998b`：锚点改进程内状态 + 同 window/tab 校验）。
